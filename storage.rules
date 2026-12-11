@@ -1,0 +1,29 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedInAs(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    match /users/{userId}/journal/{entryId}/{fileName} {
+      // Only the owning account can read its private journal attachments.
+      allow read: if signedInAs(userId);
+
+      // Limit uploads to non-empty image files no larger than 5 MB.
+      allow create, update: if signedInAs(userId)
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+
+      // The owner may remove an image from their own journal entry.
+      allow delete: if signedInAs(userId);
+    }
+
+    // Deny all objects outside the user-owned journal attachment path.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

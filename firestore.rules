@@ -1,0 +1,123 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedInAs(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function validUserProfile() {
+      return request.resource.data.keys().hasOnly([
+          'email', 'displayName', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'email', 'displayName', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.email is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 100
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
+    }
+
+    function validJournalEntry() {
+      return request.resource.data.keys().hasOnly([
+          'entryDate', 'createdAt', 'updatedAt', 'moodScore', 'emotions', 'text',
+          'imagePath'
+        ])
+        && request.resource.data.keys().hasAll([
+          'entryDate', 'createdAt', 'updatedAt', 'moodScore', 'emotions', 'text',
+          'imagePath'
+        ])
+        && request.resource.data.entryDate is timestamp
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp
+        && (
+          request.resource.data.moodScore == null
+          || (
+            request.resource.data.moodScore is int
+            && request.resource.data.moodScore >= 1
+            && request.resource.data.moodScore <= 5
+          )
+        )
+        && request.resource.data.emotions is list
+        && request.resource.data.emotions.size() <= 10
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 2000
+        && (request.resource.data.imagePath == null
+          || (request.resource.data.imagePath is string
+            && request.resource.data.imagePath.size() <= 512));
+    }
+
+    function validReminderTimes(times) {
+      return times is list
+        && times.size() >= 1
+        && times.size() <= 3
+        && times[0] is int
+        && times[0] >= 0
+        && times[0] < 1440
+        && (times.size() < 2 || (
+          times[1] is int && times[1] >= 0 && times[1] < 1440
+        ))
+        && (times.size() < 3 || (
+          times[2] is int && times[2] >= 0 && times[2] < 1440
+        ));
+    }
+
+    function validReminderSettings() {
+      return request.resource.data.keys().hasOnly([
+          'enabled', 'reminderTimes', 'quietHoursEnabled',
+          'quietStartMinute', 'quietEndMinute',
+          'topicUpdatesEnabled', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'enabled', 'reminderTimes', 'quietHoursEnabled',
+          'quietStartMinute', 'quietEndMinute',
+          'topicUpdatesEnabled', 'updatedAt'
+        ])
+        && request.resource.data.enabled is bool
+        && validReminderTimes(request.resource.data.reminderTimes)
+        && request.resource.data.quietHoursEnabled is bool
+        && request.resource.data.quietStartMinute is int
+        && request.resource.data.quietStartMinute >= 0
+        && request.resource.data.quietStartMinute < 1440
+        && request.resource.data.quietEndMinute is int
+        && request.resource.data.quietEndMinute >= 0
+        && request.resource.data.quietEndMinute < 1440
+        && request.resource.data.topicUpdatesEnabled is bool
+        && request.resource.data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get, list: if signedInAs(userId);
+      allow create: if signedInAs(userId) && validUserProfile();
+      allow update: if signedInAs(userId)
+        && validUserProfile()
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if signedInAs(userId);
+
+      match /entries/{entryId} {
+        allow read, delete: if signedInAs(userId);
+        allow create: if signedInAs(userId) && validJournalEntry();
+        allow update: if signedInAs(userId)
+          && validJournalEntry()
+          && request.resource.data.createdAt == resource.data.createdAt;
+      }
+
+      match /settings/{settingId} {
+        allow get: if signedInAs(userId);
+        allow list: if false;
+        allow create, update: if signedInAs(userId)
+          && settingId == 'reminderPreferences'
+          && validReminderSettings();
+        allow delete: if signedInAs(userId)
+          && settingId == 'reminderPreferences';
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
